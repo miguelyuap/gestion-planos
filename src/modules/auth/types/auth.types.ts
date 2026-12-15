@@ -15,7 +15,7 @@ export const LoginInputSchema = z.object({
     .email('Por favor ingresa un correo electrónico válido.'),
   password: z
     .string()
-    .min(6, 'La contraseña debe tener al menos 6 caracteres.'),
+    .min(4, 'La contraseña debe tener al menos 4 caracteres.'),
 });
 
 export type LoginInput = z.infer<typeof LoginInputSchema>;
