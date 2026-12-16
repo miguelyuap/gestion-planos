@@ -39,10 +39,65 @@ async function setSessionCookie(session: AuthenticatedSession): Promise<void> {
 export async function getCurrentStudioContext(): Promise<StudioSessionContext | null> {
   const cookieStore = await cookies();
   const rawCookie = cookieStore.get(SESSION_COOKIE_NAME)?.value;
-  const session = parseSessionCookie(rawCookie);
+  let session = parseSessionCookie(rawCookie);
 
   if (!session) {
     return null;
+  }
+
+  // Always refresh authoritative license dates & tenant metadata from Supabase
+  // so tampered or stale cookies can never override database validity.
+  if (isSupabaseConfigured()) {
+    try {
+      const supabase = await createServerSupabaseClient();
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+
+      if (user) {
+        const { data: profile } = await supabase
+          .from('profiles')
+          .select('full_name, role, tenants(*)')
+          .eq('id', user.id)
+          .maybeSingle();
+
+        const tenantRow = Array.isArray(profile?.tenants)
+          ? profile?.tenants[0]
+          : profile?.tenants;
+
+        if (tenantRow) {
+          const dbPlan = tenantRow.plan_code as string | undefined;
+          const validPlanCode =
+            dbPlan === 'monthly' ||
+            dbPlan === 'quarterly' ||
+            dbPlan === 'semiannual' ||
+            dbPlan === 'annual'
+              ? dbPlan
+              : 'trial';
+
+          session = {
+            ...session,
+            fullName: profile?.full_name ?? session.fullName,
+            tenantId: (tenantRow.id as string) ?? session.tenantId,
+            globalTenantId:
+              (tenantRow.global_tenant_id as string) ?? session.globalTenantId,
+            tenantName: (tenantRow.name as string) ?? session.tenantName,
+            nitOrTaxId:
+              (tenantRow.nit_or_tax_id as string) ?? session.nitOrTaxId,
+            planCode: validPlanCode,
+            isTrial: Boolean(tenantRow.is_trial),
+            validFromIso:
+              (tenantRow.valid_from as string) ?? session.validFromIso,
+            validToIso: (tenantRow.valid_to as string) ?? session.validToIso,
+            lastLicenseKey:
+              (tenantRow.last_license_key as string) ?? session.lastLicenseKey,
+          };
+          invalidateLicenseCache(session.globalTenantId);
+        }
+      }
+    } catch {
+      // Fallback to signed cookie if DB is momentarily unreachable
+    }
   }
 
   const license = await getTenantLicenseStatus(session.globalTenantId, {

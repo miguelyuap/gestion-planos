@@ -2,7 +2,10 @@
 
 import { cookies } from 'next/headers';
 import {
-  buildPresetSession,
+  createServerSupabaseClient,
+  isSupabaseConfigured,
+} from '@/lib/supabase/server';
+import {
   parseSessionCookie,
   serializeSessionCookie,
   SESSION_COOKIE_NAME,
@@ -13,7 +16,6 @@ import type {
 } from '../../auth/types/auth.types';
 import {
   buildLicenseStatusFromRecord,
-  calculateAccumulatedValidity,
   createCentralizedWompiCheckout,
   GST_LICENSE_PLANS,
   invalidateLicenseCache,
@@ -41,9 +43,20 @@ async function saveUpdatedSessionCookie(
   });
 }
 
+function isExternalLicenseServiceConfigured(): boolean {
+  const serviceUrl = process.env.LICENSE_SERVICE_URL;
+  const apiKey = process.env.LICENSE_SERVICE_API_KEY;
+  return Boolean(
+    serviceUrl &&
+      apiKey &&
+      !serviceUrl.includes('license-service.gst.com') &&
+      apiKey !== 'your-license-service-secret-api-key'
+  );
+}
+
 /**
- * Activa o renueva una licencia mediante código oficial GST (LIC-1M-..., LIC-3M-..., LIC-6M-..., LIC-12M-...)
- * Acumula automáticamente los días sobre la vigencia restante si aún no ha vencido.
+ * Activa o renueva una licencia ÚNICAMENTE validando un código oficial real
+ * emitido y no utilizado en la tabla segura public.issued_license_keys de Supabase.
  */
 export async function activateLicenseKeyAction(rawKeyInput: string): Promise<{
   success: boolean;
@@ -84,59 +97,105 @@ export async function activateLicenseKeyAction(rawKeyInput: string): Promise<{
     };
   }
 
-  const accumulated = calculateAccumulatedValidity(
-    currentSession.validToIso,
-    parsedKey.plan.days
-  );
+  if (!isSupabaseConfigured()) {
+    return {
+      success: false,
+      error:
+        'Servicio de validación de licencias no disponible. Contacta a soporte de GST-SOFTWARE.',
+    };
+  }
 
-  const newActivationRecord: LicenseActivationRecord = {
-    id: `act-${Date.now()}`,
-    license_key: parsedKey.normalizedKey,
-    plan_code: parsedKey.plan.code,
-    plan_name: parsedKey.plan.name,
-    months_added: parsedKey.months,
-    days_added: parsedKey.plan.days,
-    valid_from: accumulated.newValidFromIso,
-    valid_to: accumulated.newValidToIso,
-  };
+  try {
+    const supabase = await createServerSupabaseClient();
+    const { data: rpcResult, error: rpcError } = await supabase.rpc(
+      'redeem_official_license_key',
+      {
+        p_key_code: parsedKey.normalizedKey,
+      }
+    );
 
-  const updatedHistory = [
-    newActivationRecord,
-    ...currentSession.activeHistory,
-  ].slice(0, 10);
+    if (rpcError || !rpcResult || typeof rpcResult !== 'object') {
+      return {
+        success: false,
+        error:
+          'No se pudo validar el código de licencia contra el servidor. Intenta de nuevo.',
+      };
+    }
 
-  const updatedSession: AuthenticatedSession = {
-    ...currentSession,
-    planCode: parsedKey.plan.code,
-    isTrial: false,
-    validToIso: accumulated.newValidToIso,
-    lastLicenseKey: parsedKey.normalizedKey,
-    activeHistory: updatedHistory,
-  };
+    const res = rpcResult as {
+      success?: boolean;
+      error?: string;
+      plan_code?: LicensePlanCode;
+      plan_name?: string;
+      months?: number;
+      days_added?: number;
+      valid_from?: string;
+      valid_to?: string;
+      license_key?: string;
+    };
 
-  invalidateLicenseCache(updatedSession.globalTenantId);
-  await saveUpdatedSessionCookie(updatedSession);
+    if (!res.success || !res.valid_to || !res.plan_code) {
+      return {
+        success: false,
+        error:
+          res.error ??
+          'Código de licencia no encontrado o ya utilizado. Solicita tu clave oficial a GST-SOFTWARE.',
+      };
+    }
 
-  const updatedLicense = buildLicenseStatusFromRecord({
-    tenantId: updatedSession.globalTenantId,
-    planCode: updatedSession.planCode,
-    isTrial: false,
-    validFromIso: updatedSession.validFromIso,
-    validToIso: updatedSession.validToIso,
-    lastLicenseKey: updatedSession.lastLicenseKey,
-    activeHistory: updatedSession.activeHistory,
-  });
+    const newActivationRecord: LicenseActivationRecord = {
+      id: `act-${Date.now()}`,
+      license_key: res.license_key ?? parsedKey.normalizedKey,
+      plan_code: res.plan_code,
+      plan_name: res.plan_name ?? parsedKey.plan.name,
+      months_added: res.months ?? parsedKey.months,
+      days_added: res.days_added ?? parsedKey.plan.days,
+      valid_from: res.valid_from ?? new Date().toISOString(),
+      valid_to: res.valid_to,
+    };
 
-  return {
-    success: true,
-    message: `¡Licencia ${parsedKey.plan.name} activada con éxito! Ahora cuentas con ${updatedLicense.days_remaining} días de vigencia acumulada.`,
-    license: updatedLicense,
-  };
+    const updatedSession: AuthenticatedSession = {
+      ...currentSession,
+      planCode: res.plan_code,
+      isTrial: false,
+      validToIso: res.valid_to,
+      lastLicenseKey: res.license_key ?? parsedKey.normalizedKey,
+      activeHistory: [newActivationRecord, ...currentSession.activeHistory].slice(
+        0,
+        10
+      ),
+    };
+
+    invalidateLicenseCache(updatedSession.globalTenantId);
+    await saveUpdatedSessionCookie(updatedSession);
+
+    const updatedLicense = buildLicenseStatusFromRecord({
+      tenantId: updatedSession.globalTenantId,
+      planCode: updatedSession.planCode,
+      isTrial: false,
+      validFromIso: updatedSession.validFromIso,
+      validToIso: updatedSession.validToIso,
+      lastLicenseKey: updatedSession.lastLicenseKey,
+      activeHistory: updatedSession.activeHistory,
+    });
+
+    return {
+      success: true,
+      message: `¡Licencia ${newActivationRecord.plan_name} activada con éxito! Ahora cuentas con ${updatedLicense.days_remaining} días de vigencia acumulada.`,
+      license: updatedLicense,
+    };
+  } catch {
+    return {
+      success: false,
+      error:
+        'Error al verificar la clave de licencia. Contacta a soporte de GST-SOFTWARE.',
+    };
+  }
 }
 
 /**
  * Paso 4.1 de LICENSE_SERVICE_INTEGRATION.md:
- * Inicia sesión de pago con firma criptográfica delegada al License Service.
+ * Solo inicia Wompi cuando el License Service centralizado real está configurado.
  */
 export async function initiateWompiCheckoutAction(
   planCode: Exclude<LicensePlanCode, 'trial'>
@@ -145,6 +204,14 @@ export async function initiateWompiCheckoutAction(
   checkout?: WompiCheckoutSession;
   error?: string;
 }> {
+  if (!isExternalLicenseServiceConfigured()) {
+    return {
+      success: false,
+      error:
+        'La pasarela Wompi en línea está en configuración. Solicita activación inmediata por WhatsApp (Nequi / Bancolombia / PSE) con GST-SOFTWARE.',
+    };
+  }
+
   const cookieStore = await cookies();
   const currentSession = parseSessionCookie(
     cookieStore.get(SESSION_COOKIE_NAME)?.value
@@ -181,8 +248,8 @@ export async function initiateWompiCheckoutAction(
 
 /**
  * Paso 4.2 de LICENSE_SERVICE_INTEGRATION.md:
- * Verifica la transacción aprobada en Wompi, extiende los días de forma acumulativa
- * e invalida el caché local.
+ * Verifica una transacción real aprobada exclusivamente contra el License Service centralizado.
+ * Nunca acredita días de forma simulada.
  */
 export async function verifyWompiTransactionAction(rawInput: {
   reference: string;
@@ -194,6 +261,14 @@ export async function verifyWompiTransactionAction(rawInput: {
   error?: string;
   license?: LicenseStatusResponse;
 }> {
+  if (!isExternalLicenseServiceConfigured()) {
+    return {
+      success: false,
+      error:
+        'Verificación de pagos Wompi no disponible sin conexión al License Service oficial.',
+    };
+  }
+
   const parsed = VerifyTransactionInputSchema.safeParse(rawInput);
   if (!parsed.success) {
     return {
@@ -214,105 +289,85 @@ export async function verifyWompiTransactionAction(rawInput: {
     };
   }
 
-  const plan = GST_LICENSE_PLANS[parsed.data.planCode];
-  const accumulated = calculateAccumulatedValidity(
-    currentSession.validToIso,
-    plan.days
-  );
+  try {
+    const serviceUrl = process.env.LICENSE_SERVICE_URL!.replace(/\/$/, '');
+    const apiKey = process.env.LICENSE_SERVICE_API_KEY!;
+    const verifyRes = await fetch(
+      `${serviceUrl}/api/v1/licenses/verify-transaction`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`,
+          'x-app-id': 'app_gestion_planos',
+        },
+        body: JSON.stringify({
+          reference: parsed.data.reference,
+          gatewayTransactionId: parsed.data.gatewayTransactionId,
+        }),
+      }
+    );
 
-  const generatedKey = `LIC-${plan.months}M-WMP${Date.now().toString().slice(-1)}-${parsed.data.gatewayTransactionId.slice(-4).toUpperCase()}`;
+    if (!verifyRes.ok) {
+      return {
+        success: false,
+        error: 'La transacción no fue aprobada por la pasarela de pagos.',
+      };
+    }
 
-  const newActivationRecord: LicenseActivationRecord = {
-    id: `wompi-${Date.now()}`,
-    license_key: generatedKey,
-    plan_code: plan.code,
-    plan_name: plan.name,
-    months_added: plan.months,
-    days_added: plan.days,
-    valid_from: accumulated.newValidFromIso,
-    valid_to: accumulated.newValidToIso,
-    payment_reference: parsed.data.reference,
-  };
+    const verifyJson = (await verifyRes.json()) as {
+      success?: boolean;
+      status?: string;
+      valid_to?: string;
+    };
 
-  const updatedHistory = [
-    newActivationRecord,
-    ...currentSession.activeHistory,
-  ].slice(0, 10);
+    if (!verifyJson.success || verifyJson.status !== 'APPROVED') {
+      return {
+        success: false,
+        error: 'El pago aún no está aprobado en Wompi.',
+      };
+    }
 
-  const updatedSession: AuthenticatedSession = {
-    ...currentSession,
-    planCode: plan.code,
-    isTrial: false,
-    validToIso: accumulated.newValidToIso,
-    lastLicenseKey: generatedKey,
-    activeHistory: updatedHistory,
-  };
+    const plan = GST_LICENSE_PLANS[parsed.data.planCode];
+    invalidateLicenseCache(currentSession.globalTenantId);
 
-  invalidateLicenseCache(updatedSession.globalTenantId);
-  await saveUpdatedSessionCookie(updatedSession);
+    const updatedLicense = buildLicenseStatusFromRecord({
+      tenantId: currentSession.globalTenantId,
+      planCode: plan.code,
+      isTrial: false,
+      validFromIso: currentSession.validFromIso,
+      validToIso: verifyJson.valid_to ?? currentSession.validToIso,
+      lastLicenseKey: currentSession.lastLicenseKey,
+      activeHistory: currentSession.activeHistory,
+    });
 
-  const updatedLicense = buildLicenseStatusFromRecord({
-    tenantId: updatedSession.globalTenantId,
-    planCode: updatedSession.planCode,
-    isTrial: false,
-    validFromIso: updatedSession.validFromIso,
-    validToIso: updatedSession.validToIso,
-    lastLicenseKey: updatedSession.lastLicenseKey,
-    activeHistory: updatedSession.activeHistory,
-  });
-
-  return {
-    success: true,
-    message: `Pago verificado (${parsed.data.reference}). Se acreditaron +${plan.days} días al plan ${plan.name}.`,
-    license: updatedLicense,
-  };
+    return {
+      success: true,
+      message: `Pago verificado (${parsed.data.reference}). Plan ${plan.name} activado.`,
+      license: updatedLicense,
+    };
+  } catch {
+    return {
+      success: false,
+      error: 'Error al validar la transacción con el License Service.',
+    };
+  }
 }
 
 /**
- * Permite simular en 1 clic los escenarios de licencia (Activa, Alerta por vencer, Vencida)
- * para pruebas de QA sin tener que cerrar sesión.
+ * Deshabilitado en producción por seguridad: nadie puede alterar su estado de licencia sin pago.
  */
 export async function simulateLicenseScenarioAction(
-  scenario: DemoAccountPreset['scenario']
+  _scenario: DemoAccountPreset['scenario']
 ): Promise<{
   success: boolean;
   canOperate: boolean;
-  license: LicenseStatusResponse;
+  error?: string;
 }> {
-  const cookieStore = await cookies();
-  const currentSession = parseSessionCookie(
-    cookieStore.get(SESSION_COOKIE_NAME)?.value
-  );
-  const preset = buildPresetSession(scenario);
-
-  const nextSession: AuthenticatedSession = currentSession
-    ? {
-        ...currentSession,
-        planCode: preset.planCode,
-        isTrial: preset.isTrial,
-        validFromIso: preset.validFromIso,
-        validToIso: preset.validToIso,
-        lastLicenseKey: preset.lastLicenseKey,
-        activeHistory: preset.activeHistory,
-      }
-    : preset;
-
-  invalidateLicenseCache(nextSession.globalTenantId);
-  await saveUpdatedSessionCookie(nextSession);
-
-  const license = buildLicenseStatusFromRecord({
-    tenantId: nextSession.globalTenantId,
-    planCode: nextSession.planCode,
-    isTrial: nextSession.isTrial,
-    validFromIso: nextSession.validFromIso,
-    validToIso: nextSession.validToIso,
-    lastLicenseKey: nextSession.lastLicenseKey,
-    activeHistory: nextSession.activeHistory,
-  });
-
+  void _scenario;
   return {
-    success: true,
-    canOperate: license.can_operate,
-    license,
+    success: false,
+    canOperate: false,
+    error: 'La simulación de licencias está deshabilitada por seguridad.',
   };
 }

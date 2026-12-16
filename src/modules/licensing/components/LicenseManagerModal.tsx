@@ -11,29 +11,17 @@ import {
   History,
   KeyRound,
   Lock,
+  MessageCircle,
   ShieldAlert,
   ShieldCheck,
-  Sparkles,
   X,
 } from 'lucide-react';
+import type { AuthenticatedSession } from '../../auth/types/auth.types';
+import { activateLicenseKeyAction } from '../actions/license.actions';
+import { GST_LICENSE_PLANS } from '../services/license.service';
 import type {
-  AuthenticatedSession,
-  DemoAccountPreset,
-} from '../../auth/types/auth.types';
-import {
-  activateLicenseKeyAction,
-  initiateWompiCheckoutAction,
-  simulateLicenseScenarioAction,
-  verifyWompiTransactionAction,
-} from '../actions/license.actions';
-import {
-  GST_LICENSE_PLANS,
-  SAMPLE_OFFICIAL_KEYS,
-} from '../services/license.service';
-import type {
-  LicensePlanCode,
+  LicensePlanDefinition,
   LicenseStatusResponse,
-  WompiCheckoutSession,
 } from '../types/license.types';
 
 export interface LicenseManagerPanelProps {
@@ -71,8 +59,6 @@ export function LicenseManagerPanel({
 }: LicenseManagerPanelProps) {
   const router = useRouter();
   const [licenseKeyInput, setLicenseKeyInput] = useState<string>('');
-  const [activeCheckout, setActiveCheckout] =
-    useState<WompiCheckoutSession | null>(null);
   const [feedbackSuccess, setFeedbackSuccess] = useState<string | null>(null);
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
@@ -106,78 +92,9 @@ export function LicenseManagerPanel({
     });
   };
 
-  const handleStartWompiCheckout = (
-    planCode: Exclude<LicensePlanCode, 'trial'>
-  ) => {
-    setFeedbackSuccess(null);
-    setFeedbackError(null);
-
-    startTransition(async () => {
-      const res = await initiateWompiCheckoutAction(planCode);
-      if (!res.success || !res.checkout) {
-        setFeedbackError(
-          res.error ?? 'Error al iniciar el checkout con License Service.'
-        );
-        return;
-      }
-      setActiveCheckout(res.checkout);
-    });
-  };
-
-  const handleConfirmSimulatedWompiPayment = () => {
-    if (!activeCheckout) return;
-    setFeedbackSuccess(null);
-    setFeedbackError(null);
-
-    startTransition(async () => {
-      const fakeGatewayTxId = `WMP-${Date.now()}-${Math.floor(
-        1000 + Math.random() * 9000
-      )}`;
-      const res = await verifyWompiTransactionAction({
-        reference: activeCheckout.reference,
-        gatewayTransactionId: fakeGatewayTxId,
-        planCode: activeCheckout.plan.code as Exclude<LicensePlanCode, 'trial'>,
-      });
-
-      if (!res.success || !res.license) {
-        setFeedbackError(
-          res.error ?? 'No se pudo verificar la transacción con Wompi.'
-        );
-        return;
-      }
-
-      setActiveCheckout(null);
-      setFeedbackSuccess(
-        res.message ?? 'Pago aprobado y días acumulados exitosamente.'
-      );
-      if (onLicenseUpdated) {
-        onLicenseUpdated(res.license);
-      }
-      if (isStandalonePage && res.license.can_operate) {
-        router.push('/');
-      }
-      router.refresh();
-    });
-  };
-
-  const handleSimulateScenario = (
-    scenario: DemoAccountPreset['scenario']
-  ) => {
-    setFeedbackSuccess(null);
-    setFeedbackError(null);
-
-    startTransition(async () => {
-      const res = await simulateLicenseScenarioAction(scenario);
-      if (onLicenseUpdated) {
-        onLicenseUpdated(res.license);
-      }
-      if (!res.canOperate) {
-        router.push('/suscripcion');
-      } else if (isStandalonePage) {
-        router.push('/');
-      }
-      router.refresh();
-    });
+  const buildWhatsAppPaymentUrl = (plan: LicensePlanDefinition) => {
+    const text = `Hola GST-SOFTWARE, quiero activar/renovar mi licencia de GST-PLANOS 3D:\n• Empresa: ${session.tenantName}\n• Correo: ${session.email}\n• Plan: ${plan.name} (${formatCop(plan.priceCop)})\n• Tenant ID: ${license.tenant_id}`;
+    return `https://wa.me/573144828287?text=${encodeURIComponent(text)}`;
   };
 
   const paidPlans = [
@@ -188,23 +105,23 @@ export function LicenseManagerPanel({
   ];
 
   return (
-    <div className="bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl overflow-hidden text-slate-100">
-      {/* Top Modal / Page Header */}
-      <div className="px-5 py-4 bg-slate-950 border-b border-slate-800 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-sky-500/15 border border-sky-500/30 flex items-center justify-center text-sky-400 shrink-0">
+    <div className="bg-slate-900 border border-slate-700/80 rounded-2xl shadow-2xl overflow-hidden text-slate-100">
+      {/* Header */}
+      <div className="flex items-center justify-between px-5 sm:px-6 py-4 bg-slate-950 border-b border-slate-800">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-10 h-10 rounded-xl bg-sky-500/15 border border-sky-500/30 text-sky-400 flex items-center justify-center shrink-0">
             <ShieldCheck className="w-5 h-5" />
           </div>
-          <div>
+          <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <h2 className="text-base sm:text-lg font-bold text-white">
+              <h2 className="text-sm sm:text-base font-bold text-white truncate">
                 Suscripción y Licencia del Sistema
               </h2>
               <span className="px-2 py-0.5 text-[10px] font-mono uppercase rounded bg-slate-800 text-sky-300 border border-slate-700">
                 {license.application_id}
               </span>
             </div>
-            <p className="text-xs text-slate-400">
+            <p className="text-xs text-slate-400 truncate">
               Tenant: <strong className="text-slate-200">{session.tenantName}</strong> • NIT {session.nitOrTaxId}
             </p>
           </div>
@@ -214,40 +131,39 @@ export function LicenseManagerPanel({
           <button
             type="button"
             onClick={onClose}
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200"
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-300 transition shrink-0"
           >
-            <X className="w-3.5 h-3.5" /> Cerrar
+            <X className="w-4 h-4" />
+            Cerrar
           </button>
         )}
       </div>
 
-      {/* Body Content */}
-      <div className="p-5 space-y-5 max-h-[82dvh] overflow-y-auto">
-        {/* Feedback banners */}
+      {/* Main Content */}
+      <div className="p-5 sm:p-6 space-y-5 max-h-[82vh] overflow-y-auto">
         {feedbackSuccess && (
-          <div className="p-3.5 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-xs flex items-start gap-2.5">
+          <div className="p-3.5 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-200 text-xs flex items-start gap-2.5">
             <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
             <span>{feedbackSuccess}</span>
           </div>
         )}
 
         {feedbackError && (
-          <div className="p-3.5 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-300 text-xs flex items-start gap-2.5">
+          <div className="p-3.5 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-200 text-xs flex items-start gap-2.5">
             <ShieldAlert className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
             <span>{feedbackError}</span>
           </div>
         )}
 
-        {/* Expiration Warning or Blocked Banner */}
         {isExpired && (
           <div className="p-4 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-200 text-xs flex items-start gap-3">
             <Lock className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
             <div>
-              <div className="font-bold text-sm text-rose-300">
-                SUSCRIPCIÓN VENCIDA — ACCESO OPERATIVO PAUSADO (can_operate: false)
+              <div className="font-bold text-rose-100">
+                ACCESO SUSPENDIDO POR VENCIMIENTO
               </div>
-              <p className="mt-1 text-slate-300">
-                La vigencia de tu licencia para <strong>{session.tenantName}</strong> ha finalizado. Activa una clave oficial <code className="text-sky-300">LIC-*</code> o realiza el pago en línea con Wompi para restaurar el Estudio CAD 3D inmediatamente.
+              <p className="mt-0.5 leading-relaxed">
+                La vigencia de tu licencia para <strong>{session.tenantName}</strong> ha finalizado. Selecciona un plan para renovar por WhatsApp (Nequi / Bancolombia / PSE) o ingresa tu código oficial <code className="text-sky-300">LIC-*</code> emitido por GST-SOFTWARE.
               </p>
             </div>
           </div>
@@ -264,9 +180,8 @@ export function LicenseManagerPanel({
         )}
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-          {/* Left Column (7 cols): Current Status + Key Activation + History */}
+          {/* Left Column (7 cols): Current Status + Verified Key Activation + History */}
           <div className="lg:col-span-7 space-y-4">
-            {/* 1. Estado Actual del Sistema */}
             <div className="p-4 rounded-xl bg-slate-950/90 border border-slate-800 space-y-3.5">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
@@ -346,37 +261,23 @@ export function LicenseManagerPanel({
               </div>
             </div>
 
-            {/* 2. Formulario de Activación por Clave Oficial (LIC-*) */}
+            {/* Official Single-Use Key Redemption Form (validated server-side in Supabase) */}
             <form
               onSubmit={handleActivateKey}
               className="p-4 rounded-xl bg-slate-950/90 border border-slate-800 space-y-3"
             >
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold uppercase tracking-wider text-sky-400 flex items-center gap-1.5">
-                  <KeyRound className="w-3.5 h-3.5" /> Activar o Renovar con Código Oficial
+                  <KeyRound className="w-3.5 h-3.5" /> Activar con Código Oficial
                 </span>
                 <span className="text-[11px] text-slate-400">
-                  Acumula días vigentes
+                  Uso único · Verificado
                 </span>
               </div>
 
               <p className="text-xs text-slate-400">
-                Ingresa la llave de 1, 3, 6 o 12 meses emitida por GST-SOFTWARE (o haz clic en una clave de prueba para autocompletar):
+                Ingresa el código de activación oficial de 1, 3, 6 o 12 meses entregado por GST-SOFTWARE después de confirmar tu pago:
               </p>
-
-              {/* Sample Keys Quick Fill */}
-              <div className="flex flex-wrap gap-1.5">
-                {SAMPLE_OFFICIAL_KEYS.map((item) => (
-                  <button
-                    key={item.key}
-                    type="button"
-                    onClick={() => setLicenseKeyInput(item.key)}
-                    className="px-2 py-1 rounded-md bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[11px] font-mono text-sky-300 transition"
-                  >
-                    {item.key} ({item.label})
-                  </button>
-                ))}
-              </div>
 
               <div className="flex flex-col sm:flex-row gap-2 pt-1">
                 <input
@@ -386,7 +287,7 @@ export function LicenseManagerPanel({
                   onChange={(e) =>
                     setLicenseKeyInput(e.target.value.toUpperCase())
                   }
-                  placeholder="Ej: LIC-6M-PRO7-5520"
+                  placeholder="Ej: LIC-6M-XXXX-XXXX"
                   className="flex-1 px-3.5 py-2 rounded-lg bg-slate-900 border border-slate-700 font-mono text-xs sm:text-sm text-white uppercase focus:outline-none focus:border-sky-500"
                 />
                 <button
@@ -399,11 +300,10 @@ export function LicenseManagerPanel({
               </div>
             </form>
 
-            {/* 3. Historial Acumulativo de Licencias */}
             {license.active_history.length > 0 && (
               <div className="p-4 rounded-xl bg-slate-950/90 border border-slate-800 space-y-2.5">
                 <div className="text-xs font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-                  <History className="w-3.5 h-3.5 text-sky-400" /> Cadena de Licencias Activas ({license.active_history.length})
+                  <History className="w-3.5 h-3.5 text-sky-400" /> Historial de Activaciones ({license.active_history.length})
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse text-xs">
@@ -439,133 +339,55 @@ export function LicenseManagerPanel({
             )}
           </div>
 
-          {/* Right Column (5 cols): Centralized Wompi Checkout Plans + QA Simulator */}
+          {/* Right Column (5 cols): Official Plans & Verified Renewal */}
           <div className="lg:col-span-5 space-y-4">
             <div className="p-4 rounded-xl bg-slate-950/90 border border-slate-800 space-y-3">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
-                  <CreditCard className="w-3.5 h-3.5" /> Renovación en Línea (Wompi)
+                  <CreditCard className="w-3.5 h-3.5" /> Planes y Renovación
                 </span>
                 <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-300 border border-emerald-500/30">
-                  Firma Centralizada
+                  COP · Colombia
                 </span>
               </div>
 
               <p className="text-xs text-slate-400">
-                Selecciona un plan para generar la firma criptográfica desde el{' '}
-                <strong className="text-slate-200">License Service</strong> y acumular días al instante:
+                Selecciona tu plan para recibir enlace de pago seguro (PSE, Nequi, Bancolombia o Tarjeta) y tu código de activación oficial:
               </p>
 
-              {/* Active Wompi Checkout Confirmation Box */}
-              {activeCheckout ? (
-                <div className="p-4 rounded-xl bg-slate-900 border-2 border-emerald-500/50 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-emerald-300 flex items-center gap-1.5">
-                      <Sparkles className="w-4 h-4" /> Widget Checkout Wompi Listo
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setActiveCheckout(null)}
-                      className="text-[11px] text-slate-400 hover:text-white"
-                    >
-                      Cancelar
-                    </button>
-                  </div>
-
-                  <div className="text-xs space-y-1 text-slate-300 bg-slate-950 p-3 rounded-lg border border-slate-800 font-mono">
-                    <div>Plan: {activeCheckout.plan.name}</div>
-                    <div>Valor: {formatCop(activeCheckout.plan.priceCop)}</div>
-                    <div>Ref: {activeCheckout.reference}</div>
-                    <div className="truncate text-[10px] text-slate-400">
-                      Firma SHA256: {activeCheckout.signatureIntegrity}
-                    </div>
-                  </div>
-
-                  <button
-                    type="button"
-                    disabled={isPending}
-                    onClick={handleConfirmSimulatedWompiPayment}
-                    className="w-full py-2.5 px-4 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs transition"
+              <div className="space-y-2.5">
+                {paidPlans.map((plan) => (
+                  <div
+                    key={plan.id}
+                    className="p-3 rounded-xl bg-slate-900 border border-slate-800 hover:border-slate-700 flex items-center justify-between gap-3 transition"
                   >
-                    {isPending
-                      ? 'Verificando en License Service...'
-                      : `Simular Pago Aprobado (+${activeCheckout.plan.days} Días)`}
-                  </button>
-                </div>
-              ) : (
-                <div className="space-y-2.5">
-                  {paidPlans.map((plan) => (
-                    <div
-                      key={plan.id}
-                      className="p-3 rounded-xl bg-slate-900 border border-slate-800 hover:border-slate-700 flex items-center justify-between gap-3 transition"
-                    >
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs font-bold text-white">
-                            {plan.name}
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-bold text-white">
+                          {plan.name}
+                        </span>
+                        {plan.badgeText && (
+                          <span className="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-sky-500/20 text-sky-300 border border-sky-500/30">
+                            {plan.badgeText}
                           </span>
-                          {plan.badgeText && (
-                            <span className="px-1.5 py-0.2 text-[10px] font-semibold rounded bg-sky-500/20 text-sky-300 border border-sky-500/30">
-                              {plan.badgeText}
-                            </span>
-                          )}
-                        </div>
-                        <div className="text-[11px] text-slate-400 mt-0.5">
-                          Suma +{plan.days} días • {formatCop(plan.priceCop)}
-                        </div>
+                        )}
                       </div>
-
-                      <button
-                        type="button"
-                        disabled={isPending}
-                        onClick={() =>
-                          handleStartWompiCheckout(
-                            plan.code as Exclude<LicensePlanCode, 'trial'>
-                          )
-                        }
-                        className="px-3 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500 hover:text-slate-950 text-emerald-300 border border-emerald-500/40 text-xs font-semibold shrink-0 transition"
-                      >
-                        Pagar con Wompi
-                      </button>
+                      <div className="text-[11px] text-slate-400 mt-0.5">
+                        Suma +{plan.days} días • {formatCop(plan.priceCop)}
+                      </div>
                     </div>
-                  ))}
-                </div>
-              )}
-            </div>
 
-            {/* QA Scenario Switcher */}
-            <div className="p-4 rounded-xl bg-slate-950/75 border border-slate-800 space-y-2.5">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                Simulador Rápido de Estados (Pruebas QA)
-              </div>
-              <p className="text-[11px] text-slate-400">
-                Prueba cómo responde el middleware y la interfaz ante cada estado de vigencia:
-              </p>
-              <div className="grid grid-cols-3 gap-1.5">
-                <button
-                  type="button"
-                  disabled={isPending}
-                  onClick={() => handleSimulateScenario('active_pro')}
-                  className="px-2 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 text-[11px] font-semibold"
-                >
-                  Activa (165d)
-                </button>
-                <button
-                  type="button"
-                  disabled={isPending}
-                  onClick={() => handleSimulateScenario('expiring_trial')}
-                  className="px-2 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-300 text-[11px] font-semibold"
-                >
-                  Por vencer (5d)
-                </button>
-                <button
-                  type="button"
-                  disabled={isPending}
-                  onClick={() => handleSimulateScenario('expired_blocked')}
-                  className="px-2 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-300 text-[11px] font-semibold"
-                >
-                  Vencida (0d)
-                </button>
+                    <a
+                      href={buildWhatsAppPaymentUrl(plan)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500 hover:text-slate-950 text-emerald-300 border border-emerald-500/40 text-xs font-semibold shrink-0 transition"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5" />
+                      Activar
+                    </a>
+                  </div>
+                ))}
               </div>
             </div>
           </div>
