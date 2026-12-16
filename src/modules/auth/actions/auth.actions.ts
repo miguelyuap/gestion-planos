@@ -261,6 +261,30 @@ export async function registerTenantAction(rawInput: {
   if (isSupabaseConfigured()) {
     try {
       const supabase = await createServerSupabaseClient();
+
+      // Anti-abuse safeguard: block duplicate trial accounts by Phone/WhatsApp or NIT
+      const { data: availability } = await supabase.rpc(
+        'check_trial_registration_available',
+        {
+          p_phone: data.phone,
+          p_nit: data.nitOrTaxId,
+        }
+      );
+
+      if (
+        availability &&
+        typeof availability === 'object' &&
+        'allowed' in availability &&
+        availability.allowed === false
+      ) {
+        return {
+          success: false,
+          error:
+            (availability as { reason?: string }).reason ||
+            'Este teléfono o NIT ya cuenta con una prueba registrada en GST-PLANOS 3D.',
+        };
+      }
+
       const { data: signUpData, error: signUpError } =
         await supabase.auth.signUp({
           email: data.email.toLowerCase(),

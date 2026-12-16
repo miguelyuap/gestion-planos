@@ -11,6 +11,7 @@ export interface CutListModalProps {
   tenantName?: string;
   nitOrTaxId?: string;
   planName?: string;
+  isTrial?: boolean;
 }
 
 export function CutListModal({
@@ -20,6 +21,7 @@ export function CutListModal({
   tenantName,
   nitOrTaxId,
   planName,
+  isTrial = false,
 }: CutListModalProps) {
   if (!open) return null;
 
@@ -76,7 +78,16 @@ export function CutListModal({
         </div>
 
         {/* Body */}
-        <div className="p-6 overflow-y-auto space-y-6">
+        <div className="p-6 overflow-y-auto space-y-6 relative">
+          {isTrial && (
+            <div className="px-3.5 py-2 rounded-lg border border-amber-500/60 bg-amber-500/15 text-amber-200 text-xs font-semibold flex flex-wrap items-center justify-between gap-2">
+              <span>VERSIÓN DE PRUEBA (TRIAL) · GST-PLANOS 3D</span>
+              <span className="text-[11px] font-normal text-amber-100/90">
+                Activa tu plan pago para emitir despieces limpios con el membrete de tu empresa.
+              </span>
+            </div>
+          )}
+
           {/* Corporate Tenant Header */}
           {tenantName && (
             <div className="p-3.5 rounded-lg bg-slate-950/90 border border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">

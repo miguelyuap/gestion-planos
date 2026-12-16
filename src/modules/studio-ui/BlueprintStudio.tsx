@@ -961,6 +961,7 @@ export function BlueprintStudio({
         tenantName={defaultSession.tenantName}
         nitOrTaxId={defaultSession.nitOrTaxId}
         planName={licenseState.current_plan.name}
+        isTrial={licenseState.is_trial}
       />
 
       {/* 3D Technical Blueprint Print / High-Res Export Modal (Requirement 2) */}
@@ -972,6 +973,7 @@ export function BlueprintStudio({
         canvasRef={canvasRef}
         tenantName={defaultSession.tenantName}
         nitOrTaxId={defaultSession.nitOrTaxId}
+        isTrial={licenseState.is_trial}
       />
 
       {/* Saved Designs Persistence Modal (Requirement 6) */}

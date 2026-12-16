@@ -23,6 +23,7 @@ export interface Print3DModalProps {
   canvasRef: React.RefObject<BlueprintCanvasHandle | null>;
   tenantName?: string;
   nitOrTaxId?: string;
+  isTrial?: boolean;
 }
 
 const VIEW_LABELS: { key: PrintCaptureView; label: string }[] = [
@@ -41,6 +42,7 @@ export function Print3DModal({
   canvasRef,
   tenantName,
   nitOrTaxId,
+  isTrial = false,
 }: Print3DModalProps) {
   const [selectedViews, setSelectedViews] = useState<PrintCaptureView[]>([
     'perspective',
@@ -214,6 +216,17 @@ export function Print3DModal({
         {/* Printable Sheet Preview (Always clean white paper aesthetic) */}
         <div className="print-sheet-body flex-1 overflow-y-auto bg-white text-slate-900 p-6 sm:p-8 space-y-6">
           {/* Technical Title Block (Cajetín de Plano) */}
+          {isTrial && (
+            <div className="px-3.5 py-2 rounded-lg border-2 border-amber-500 bg-amber-50 text-amber-900 text-xs font-bold flex flex-wrap items-center justify-between gap-2">
+              <span>
+                VERSIÓN DE PRUEBA (TRIAL) · GST-PLANOS 3D
+              </span>
+              <span className="font-normal text-[11px]">
+                Activa tu licencia en gst-software.com para exportar planos limpios sin marca de agua.
+              </span>
+            </div>
+          )}
+
           <div className="flex flex-wrap items-start justify-between gap-4 border-b-2 border-slate-900 pb-4">
             <div>
               <div className="text-[11px] font-mono uppercase tracking-widest text-slate-500">
@@ -288,14 +301,23 @@ export function Print3DModal({
                         </button>
                       )}
                     </div>
-                    <div className="aspect-[3/2] flex items-center justify-center bg-white">
+                    <div className="relative aspect-[3/2] flex items-center justify-center bg-white overflow-hidden">
                       {imgSrc ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
-                          src={imgSrc}
-                          alt={meta?.label ?? viewKey}
-                          className="w-full h-full object-contain"
-                        />
+                        <>
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={imgSrc}
+                            alt={meta?.label ?? viewKey}
+                            className="w-full h-full object-contain"
+                          />
+                          {isTrial && (
+                            <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                              <span className="-rotate-24 select-none px-4 py-1.5 rounded border-2 border-slate-900/25 bg-white/55 text-slate-900/45 font-black text-sm sm:text-base tracking-widest uppercase">
+                                VERSIÓN DE PRUEBA · GST-PLANOS 3D
+                              </span>
+                            </div>
+                          )}
+                        </>
                       ) : (
                         <span className="text-xs text-slate-400">
                           Sin captura disponible
